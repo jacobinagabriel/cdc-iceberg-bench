@@ -29,6 +29,9 @@ jobs:
           terraform -chdir=envs/prod init -backend=false -input=false
           terraform -chdir=envs/prod validate
       - name: Lint
+        env:
+          # tflint downloads its plugin from GitHub; without a token it hits the rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           tflint --init
           tflint --recursive --format compact
