@@ -20,7 +20,7 @@ shared decisions and the contract).
 ## PRs
 
 1. **DMS, two ways, end to end** (this PR): one replication instance, two tasks.
-   - `dms_stream`: DMS → Kinesis (partitioned by primary key) → two Firehose streams with a
+   - `dms_stream`: DMS → Kinesis (partitioned by table) → two Firehose streams with a
      transform Lambda → Iceberg bronze (append, with before-images) and silver
      (upsert/delete by `id`).
    - `dms_batch`: DMS → Parquet in S3 (bronze) → Glue 5.0 job every 4 hours, which
@@ -43,9 +43,9 @@ shared decisions and the contract).
   new row only.
 - Latency: `dms_stream` ≈ Firehose buffer; `dms_batch` ≈ DMS CDC file interval + merge
   schedule + job run time.
-- Ordering: `dms_stream` keeps each row's changes in order through one Kinesis shard per
-  key; `dms_batch` orders by DMS timestamp, then file, then position in the file, with
-  full-load rows first.
+- Ordering: `dms_stream` keeps each table's changes in order in one Kinesis shard (so more
+  shards only spread tables); `dms_batch` orders by DMS timestamp, then file, then
+  position in the file, with full-load rows first.
 
 ## To check on the first deploy
 

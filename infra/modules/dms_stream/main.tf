@@ -159,25 +159,17 @@ resource "aws_dms_replication_task" "this" {
   # The deploy workflow starts it after db-setup has created the DMS user.
   start_replication_task = false
 
+  # No object-mapping rule: DMS's default partition key for changes is the table, so one
+  # table's changes stay in order in one shard. (DMS rejects the rule with "%" as the
+  # table and partition-key-type "primary-key": "Invalid table mappings document".)
   table_mappings = jsonencode({
-    rules = [
-      {
-        rule-type      = "selection"
-        rule-id        = "1"
-        rule-name      = "source-schema"
-        object-locator = { schema-name = var.source_schema, table-name = "%" }
-        rule-action    = "include"
-      },
-      {
-        # Partitioning by primary key keeps each row's changes in order (one shard).
-        rule-type          = "object-mapping"
-        rule-id            = "2"
-        rule-name          = "partition-by-primary-key"
-        rule-action        = "map-record-to-record"
-        object-locator     = { schema-name = var.source_schema, table-name = "%" }
-        mapping-parameters = { partition-key-type = "primary-key" }
-      },
-    ]
+    rules = [{
+      rule-type      = "selection"
+      rule-id        = "1"
+      rule-name      = "source-schema"
+      object-locator = { schema-name = var.source_schema, table-name = "%" }
+      rule-action    = "include"
+    }]
   })
 
   replication_task_settings = jsonencode({
@@ -415,9 +407,15 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
           parameter_value = "${aws_lambda_function.transform[each.key].arn}:$LATEST"
         }
 
-        parameters {
-          parameter_name  = "BufferIntervalInSeconds"
-          parameter_value = tostring(min(var.buffer_seconds, 60))
+        # 60 is Firehose's default, which the provider never reads back: setting it
+        # would show as a change on every plan.
+        dynamic "parameters" {
+          for_each = var.buffer_seconds < 60 ? [var.buffer_seconds] : []
+
+          content {
+            parameter_name  = "BufferIntervalInSeconds"
+            parameter_value = tostring(parameters.value)
+          }
         }
       }
     }
