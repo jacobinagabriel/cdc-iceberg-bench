@@ -20,7 +20,8 @@ locals {
 
   # Every DMS Parquet row also has the operation and DMS's timestamp.
   bronze_columns = [
-    { name = "Op", type = "string" }, # I, U, D (full-load rows are I)
+    # I, U, D (full-load rows are I). "Op" in the files; Glue stores names in lowercase.
+    { name = "op", type = "string" },
     { name = "_dms_ts", type = "string" },
   ]
 }

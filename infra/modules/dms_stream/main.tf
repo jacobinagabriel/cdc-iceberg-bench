@@ -407,9 +407,15 @@ resource "aws_kinesis_firehose_delivery_stream" "this" {
           parameter_value = "${aws_lambda_function.transform[each.key].arn}:$LATEST"
         }
 
-        parameters {
-          parameter_name  = "BufferIntervalInSeconds"
-          parameter_value = tostring(min(var.buffer_seconds, 60))
+        # 60 is Firehose's default, which the provider never reads back: setting it
+        # would show as a change on every plan.
+        dynamic "parameters" {
+          for_each = var.buffer_seconds < 60 ? [var.buffer_seconds] : []
+
+          content {
+            parameter_name  = "BufferIntervalInSeconds"
+            parameter_value = tostring(parameters.value)
+          }
         }
       }
     }
