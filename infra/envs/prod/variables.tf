@@ -37,5 +37,5 @@ variable "dms_s3_batch_seconds" {
 variable "batch_schedule" {
   description = "dms_batch: when the Glue merge job runs (Glue cron, UTC)"
   type        = string
-  default     = "cron(0/15 * * * ? *)"
+  default     = "cron(0 0/4 * * ? *)"
 }

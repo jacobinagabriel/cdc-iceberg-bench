@@ -64,7 +64,7 @@ variable "cdc_min_file_kb" {
 variable "schedule" {
   description = "When the merge job runs (Glue cron, UTC); 5 minutes at the most often"
   type        = string
-  default     = "cron(0/15 * * * ? *)"
+  default     = "cron(0 0/4 * * ? *)"
 }
 
 variable "glue_workers" {
