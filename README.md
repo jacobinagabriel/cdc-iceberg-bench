@@ -54,11 +54,17 @@ role prefix, the DMS roles and Lambda in the boundary), and source-app is **up**
 | `dms_instance_class` | `dms.t3.medium` | Shared by both DMS tasks |
 | `firehose_buffer_seconds` | 60 | dms_stream: time between Iceberg commits |
 | `dms_s3_batch_seconds` | 60 | dms_batch: time between DMS CDC files |
-| `batch_schedule` | every 15 min | dms_batch: when the merge job runs |
+| `batch_schedule` | every 4 hours (UTC) | dms_batch: when the merge job runs |
 
 Rough cost while up (us-east-1), on top of source-app: DMS ≈ $0.08/h, Kinesis ≈ $0.015/h,
-the Glue job every 15 minutes ≈ $0.10/h, Firehose, Lambda, S3 and Athena a few cents
-per GB: about $0.20/h. Down: $0.
+the Glue job ≈ $0.03 per run (every 4 hours: under $0.01/h), Firehose, Lambda, S3 and
+Athena a few cents per GB: about $0.10/h. Down: $0.
+
+To merge without waiting for the schedule:
+
+```bash
+aws glue start-job-run --job-name cdc-iceberg-bench-dms-batch-merge
+```
 
 ## Development
 

@@ -23,7 +23,7 @@ shared decisions and the contract).
    - `dms_stream`: DMS → Kinesis (partitioned by primary key) → two Firehose streams with a
      transform Lambda → Iceberg bronze (append, with before-images) and silver
      (upsert/delete by `id`).
-   - `dms_batch`: DMS → Parquet in S3 (bronze) → Glue 5.0 job every 15 minutes, which
+   - `dms_batch`: DMS → Parquet in S3 (bronze) → Glue 5.0 job every 4 hours, which
      reads only new files (Spark file stream with a checkpoint, `availableNow`) and
      `MERGE`s the latest change per key into Iceberg silver.
    - db-setup/db-teardown as one-off psql tasks; deploy workflow up/down.
