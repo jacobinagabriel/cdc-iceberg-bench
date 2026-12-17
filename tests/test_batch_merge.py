@@ -155,6 +155,8 @@ def test_merge_table_applies_each_new_file_to_the_iceberg_table(spark, tmp_path)
 
     def merged():
         batch_merge.merge_table(spark, args, "orders")
+        # The stream merges in its own session; this one still has the old table cached.
+        spark.sql(f"REFRESH TABLE {target}")
         return {tuple(r) for r in spark.table(target).collect()}
 
     ts = "2026-11-22 10:00:00.000000"
