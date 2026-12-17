@@ -12,15 +12,30 @@ if shutil.which("java") is None and not os.environ.get("REQUIRE_SPARK_TESTS"):
     pytest.skip("Spark tests need Java", allow_module_level=True)
 
 
+# The Iceberg version of Glue 5.0.
+ICEBERG = "org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.7.1"
+
+
 @pytest.fixture(scope="module")
-def spark():
+def spark(tmp_path_factory):
     from pyspark.sql import SparkSession
 
+    catalog = f"spark.sql.catalog.{batch_merge.CATALOG}"
     session = (
         SparkSession.builder.master("local[1]")
         .appName("batch-merge-tests")
         .config("spark.ui.enabled", "false")
         .config("spark.sql.shuffle.partitions", "1")
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.jars.packages", ICEBERG)
+        .config(
+            "spark.sql.extensions",
+            "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        )
+        # A local catalog under the name the job uses for Glue's.
+        .config(catalog, "org.apache.iceberg.spark.SparkCatalog")
+        .config(f"{catalog}.type", "hadoop")
+        .config(f"{catalog}.warehouse", str(tmp_path_factory.mktemp("warehouse")))
         .getOrCreate()
     )
     yield session
@@ -120,41 +135,39 @@ def test_insert_after_delete_brings_the_row_back(spark):
     assert latest(spark, rows) == {"a": ("created", "I")}
 
 
-def test_each_run_streams_only_the_new_files_in_order(spark, tmp_path):
-    # The same stream as merge_table, up to the MERGE (which needs Iceberg and Glue).
-    landing, checkpoint = tmp_path / "orders", tmp_path / "checkpoint"
-    columns = ["Op", "_dms_ts", "id", "status"]
-    seen = []
+def test_merge_table_applies_each_new_file_to_the_iceberg_table(spark, tmp_path):
+    landing = tmp_path / "landing" / "demo" / "orders"
+    landing.mkdir(parents=True)
+    target = f"{batch_merge.CATALOG}.silver.orders"
+    spark.sql(f"CREATE TABLE {target} (id string, status string, n int) USING iceberg")
+    args = {
+        "landing_path": str(tmp_path / "landing"),
+        "source_schema": "demo",
+        "silver_database": "silver",
+        "checkpoint_path": str(tmp_path / "checkpoints"),
+    }
 
     def land(name, rows):
         staged = tmp_path / f"staged-{name}"
-        spark.createDataFrame(rows, columns).coalesce(1).write.parquet(str(staged))
-        landing.mkdir(exist_ok=True)
+        df = spark.createDataFrame(rows, ["Op", "_dms_ts", "id", "status", "n"])
+        df.coalesce(1).write.parquet(str(staged))
         shutil.copy(next(staged.glob("*.parquet")), landing / name)
 
-    def run():
-        def collect(batch, _):
-            latest = batch_merge.latest_changes(batch_merge.with_position(batch))
-            seen.append({r["id"]: (r["status"], r["Op"]) for r in latest.collect()})
-
-        schema = spark.read.parquet(str(landing)).schema
-        query = (
-            batch_merge.read_changes(spark, str(landing), schema)
-            .writeStream.foreachBatch(collect)
-            .option("checkpointLocation", str(checkpoint))
-            .trigger(availableNow=True)
-            .start()
-        )
-        query.awaitTermination()
+    def merged():
+        batch_merge.merge_table(spark, args, "orders")
+        return {tuple(r) for r in spark.table(target).collect()}
 
     ts = "2026-11-22 10:00:00.000000"
-    land("LOAD00000001.parquet", [("I", ts, "a", "created"), ("I", ts, "b", "created")])
-    land("20261122-100000000.parquet", [("U", ts, "a", "paid"), ("U", ts, "a", "shipped")])
-    run()
-    land("20261122-100500000.parquet", [("D", "2026-11-22 10:05:00.000000", "b", "created")])
-    run()
+    land("LOAD00000001.parquet", [("I", ts, "a", "created", 1), ("I", ts, "b", "created", 1)])
+    land("20261122-100000000.parquet", [("U", ts, "a", "paid", 2), ("U", ts, "a", "shipped", 3)])
+    assert merged() == {("a", "shipped", 3), ("b", "created", 1)}
 
-    assert seen == [{"a": ("shipped", "U"), "b": ("created", "I")}, {"b": ("created", "D")}]
+    later = "2026-11-22 10:05:00.000000"
+    land("20261122-100500000.parquet", [("D", later, "b", "created", 1), ("I", later, "c", "x", 1)])
+    assert merged() == {("a", "shipped", 3), ("c", "x", 1)}
+
+    # Nothing new: the checkpoint skips every file already merged.
+    assert merged() == {("a", "shipped", 3), ("c", "x", 1)}
 
 
 def test_merge_statement():

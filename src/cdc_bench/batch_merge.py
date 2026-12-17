@@ -79,7 +79,9 @@ def apply_batch(batch: DataFrame, target: str) -> None:
     latest = latest_changes(with_position(batch)).select(
         "Op", *[F.col(f.name).cast(f.dataType).alias(f.name) for f in schema.fields]
     )
-    latest.createOrReplaceTempView("changes")
+    # MERGE may read its source more than once, so Spark refuses one that depends on
+    # monotonically_increasing_id(). The checkpoint computes the rows once and keeps them.
+    latest.localCheckpoint().createOrReplaceTempView("changes")
     spark.sql(merge_statement(target, "changes", schema.fieldNames()))
 
 
