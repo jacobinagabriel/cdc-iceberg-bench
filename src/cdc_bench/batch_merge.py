@@ -19,16 +19,21 @@ import sys
 
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
+from pyspark.sql.types import StructType
 
 KEY = "id"
 CATALOG = "glue_catalog"
 
 
-def with_order_columns(df: DataFrame) -> DataFrame:
-    """Adds what orders a table's changes: the source file and the row's place in it."""
-    return df.withColumn("_file", F.input_file_name()).withColumn(
-        "_pos", F.monotonically_increasing_id()
-    )
+def read_changes(spark: SparkSession, path: str, schema: StructType) -> DataFrame:
+    """The stream of a table's landing files, each row with the file it came from."""
+    stream = spark.readStream.schema(schema).parquet(path)
+    return stream.withColumn("_file", F.input_file_name())
+
+
+def with_position(batch: DataFrame) -> DataFrame:
+    """Adds each row's place in its file. On the batch: Spark rejects it on a stream."""
+    return batch.withColumn("_pos", F.monotonically_increasing_id())
 
 
 def latest_changes(df: DataFrame) -> DataFrame:
@@ -71,7 +76,7 @@ def apply_batch(batch: DataFrame, target: str) -> None:
     # A micro-batch has its own session; its temp views live there.
     spark = batch.sparkSession
     schema = spark.table(target).schema
-    latest = latest_changes(batch).select(
+    latest = latest_changes(with_position(batch)).select(
         "Op", *[F.col(f.name).cast(f.dataType).alias(f.name) for f in schema.fields]
     )
     latest.createOrReplaceTempView("changes")
@@ -87,9 +92,9 @@ def merge_table(spark: SparkSession, args: dict[str, str], table: str) -> None:
         print(f"{table}: nothing to read yet ({exc.__class__.__name__})")
         return
 
-    stream = with_order_columns(spark.readStream.schema(schema).parquet(source))
     query = (
-        stream.writeStream.foreachBatch(lambda batch, _: apply_batch(batch, target))
+        read_changes(spark, source, schema)
+        .writeStream.foreachBatch(lambda batch, _: apply_batch(batch, target))
         .option("checkpointLocation", f"{args['checkpoint_path']}/{table}")
         .trigger(availableNow=True)
         .start()

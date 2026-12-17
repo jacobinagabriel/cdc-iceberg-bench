@@ -120,6 +120,43 @@ def test_insert_after_delete_brings_the_row_back(spark):
     assert latest(spark, rows) == {"a": ("created", "I")}
 
 
+def test_each_run_streams_only_the_new_files_in_order(spark, tmp_path):
+    # The same stream as merge_table, up to the MERGE (which needs Iceberg and Glue).
+    landing, checkpoint = tmp_path / "orders", tmp_path / "checkpoint"
+    columns = ["Op", "_dms_ts", "id", "status"]
+    seen = []
+
+    def land(name, rows):
+        staged = tmp_path / f"staged-{name}"
+        spark.createDataFrame(rows, columns).coalesce(1).write.parquet(str(staged))
+        landing.mkdir(exist_ok=True)
+        shutil.copy(next(staged.glob("*.parquet")), landing / name)
+
+    def run():
+        def collect(batch, _):
+            latest = batch_merge.latest_changes(batch_merge.with_position(batch))
+            seen.append({r["id"]: (r["status"], r["Op"]) for r in latest.collect()})
+
+        schema = spark.read.parquet(str(landing)).schema
+        query = (
+            batch_merge.read_changes(spark, str(landing), schema)
+            .writeStream.foreachBatch(collect)
+            .option("checkpointLocation", str(checkpoint))
+            .trigger(availableNow=True)
+            .start()
+        )
+        query.awaitTermination()
+
+    ts = "2026-11-22 10:00:00.000000"
+    land("LOAD00000001.parquet", [("I", ts, "a", "created"), ("I", ts, "b", "created")])
+    land("20261122-100000000.parquet", [("U", ts, "a", "paid"), ("U", ts, "a", "shipped")])
+    run()
+    land("20261122-100500000.parquet", [("D", "2026-11-22 10:05:00.000000", "b", "created")])
+    run()
+
+    assert seen == [{"a": ("shipped", "U"), "b": ("created", "I")}, {"b": ("created", "D")}]
+
+
 def test_merge_statement():
     sql = batch_merge.merge_statement("glue_catalog.s.orders", "changes", ["id", "status"])
 
