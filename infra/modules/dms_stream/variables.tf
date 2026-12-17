@@ -50,7 +50,7 @@ variable "transform_source" {
 }
 
 variable "kinesis_shards" {
-  description = "Shards of the Kinesis stream (1 MB/s or 1000 records/s of writes each)"
+  description = "Shards of the Kinesis stream (1 MB/s or 1000 records/s of writes each); one table's changes all go to one shard"
   type        = number
   default     = 1
 }
