@@ -75,7 +75,7 @@ def test_silver_routes_by_table_with_the_dms_operation(operation, expected):
     assert decode(out) == {
         "id": ORDER["id"],
         "num_of_items": 2,
-        "created_at": "2026-11-22 11:59:57.500000",
+        "created_at": "2026-11-22T11:59:57.500000",
         "shipped_at": None,
     }
 
@@ -91,11 +91,11 @@ def test_bronze_appends_every_change_with_its_metadata():
     row = decode(out)
     assert row["num_of_items"] == 2
     assert row["_op"] == "U"
-    assert row["_commit_ts"] == "2026-11-22 11:59:57.500000"
-    assert row["_dms_ts"] == "2026-11-22 11:59:58.123456"
+    assert row["_commit_ts"] == "2026-11-22T11:59:57.500000"
+    assert row["_dms_ts"] == "2026-11-22T11:59:58.123456"
     assert row["_txid"] == "4242"
     assert json.loads(row["_before"])["num_of_items"] == 1
-    assert row["_transform_ts"] == "2026-11-22 12:00:00.000000"
+    assert row["_transform_ts"] == "2026-11-22T12:00:00.000000"
 
 
 def test_bronze_marks_full_load_rows_and_has_no_before_image_for_inserts():
@@ -158,7 +158,7 @@ def test_bad_records_fail_without_failing_the_batch():
     ],
 )
 def test_timestamps_are_utc_with_microseconds(value):
-    assert transform.convert(value, "timestamp") == "2026-11-22 11:59:57.500000"
+    assert transform.convert(value, "timestamp") == "2026-11-22T11:59:57.500000"
 
 
 def test_handler_reads_its_config_from_the_environment(monkeypatch):

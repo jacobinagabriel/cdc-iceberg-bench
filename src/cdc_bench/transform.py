@@ -150,5 +150,5 @@ def parse_timestamp(value: Any) -> dt.datetime:
 
 
 def format_timestamp(value: dt.datetime) -> str:
-    """UTC, microseconds, no offset: the layout Firehose parses into an Iceberg timestamp."""
-    return value.astimezone(dt.UTC).strftime("%Y-%m-%d %H:%M:%S.%f")
+    """UTC, microseconds, no offset, "T" separator: the ISO layout Firehose documents."""
+    return value.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")

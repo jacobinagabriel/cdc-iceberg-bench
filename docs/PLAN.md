@@ -49,8 +49,7 @@ shared decisions and the contract).
 
 ## To check on the first deploy
 
-- The JSON layout DMS writes to Kinesis (where `before` and the transaction metadata sit),
-  and the timestamp format Firehose accepts: failures land in `firehose-errors/`.
-- The `_dms_ts` type in the DMS Parquet files (declared `string` in the bronze table).
+- The JSON layout DMS writes to Kinesis (where `before` and the transaction metadata sit):
+  the DMS docs show no full message. Failures land in `firehose-errors/`.
 - Whether DMS accepts the non-superuser `cdc_dms` (with `rds_replication`) for CDC.
 - Whether `dms.t3.medium` and source-app's `db.t4g.micro` keep up with two slots.
