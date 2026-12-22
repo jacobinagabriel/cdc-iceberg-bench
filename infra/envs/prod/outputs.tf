@@ -44,5 +44,6 @@ output "lake" {
       dms_stream = module.dms_stream.databases
       dms_batch  = module.dms_batch.databases
     }
+    streaming_table = module.dms_stream.streaming_table
   }
 }

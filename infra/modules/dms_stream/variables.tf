@@ -49,12 +49,6 @@ variable "transform_source" {
   type        = string
 }
 
-variable "kinesis_shards" {
-  description = "Shards of the Kinesis stream (1 MB/s or 1000 records/s of writes each); one table's changes all go to one shard"
-  type        = number
-  default     = 1
-}
-
 variable "buffer_seconds" {
   description = "Firehose buffer interval: how long changes wait before an Iceberg commit (the main latency knob)"
   type        = number
@@ -76,4 +70,21 @@ variable "log_retention_days" {
   description = "Retention of the Lambda and Firehose logs"
   type        = number
   default     = 7
+}
+
+variable "streaming_table_enabled" {
+  description = "Also deliver the stream to an S3 Tables bronze table with a Kinesis streaming table (option 3)"
+  type        = bool
+  default     = true
+}
+
+variable "streaming_table_freshness_seconds" {
+  description = "Streaming table: longest wait before buffered changes are committed (300 to 900)"
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.streaming_table_freshness_seconds >= 300 && var.streaming_table_freshness_seconds <= 900
+    error_message = "Kinesis allows 300 to 900 seconds."
+  }
 }

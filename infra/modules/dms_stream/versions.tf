@@ -10,5 +10,10 @@ terraform {
       source  = "hashicorp/archive"
       version = ">= 2.7.0"
     }
+    # awscc_kinesis_channel (streaming tables) has no hashicorp/aws resource yet.
+    awscc = {
+      source  = "hashicorp/awscc"
+      version = ">= 1.112.0"
+    }
   }
 }

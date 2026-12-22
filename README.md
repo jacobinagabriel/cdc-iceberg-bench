@@ -16,21 +16,27 @@ Every pipeline produces, per source table:
 |---|---|---|---|
 | `dms_stream` | DMS → Kinesis → Firehose (+ Lambda) → Iceberg | Iceberg, with the row before each change | Iceberg, upserted by Firehose |
 | `dms_batch` | DMS → Parquet in S3 → scheduled Glue job → Iceberg | the DMS Parquet files | Iceberg, `MERGE` by the job |
+| `dms_stream_st` | `dms_stream`'s Kinesis stream → streaming table → Iceberg in S3 Tables | one Iceberg table for all source tables | none (append-only) |
 
-Both run as separate tasks on one DMS replication instance, each with its own
-replication slot. Debezium and zero-ETL (to Redshift) come next; see
+The two DMS pipelines run as separate tasks on one DMS replication instance, each with
+its own replication slot. `dms_stream_st` adds no task: it is a second bronze,
+delivered by Kinesis itself (a
+[streaming table](https://docs.aws.amazon.com/streams/latest/dev/streaming-tables.html))
+from the same stream as `dms_stream`, so both bronze layers get the same messages. Debezium and zero-ETL (to Redshift) come next; see
 [docs/PLAN.md](docs/PLAN.md).
 
 ```
 RDS PostgreSQL ── DMS task 1 ── Kinesis ──┬─ Firehose (bronze) ── dms_stream_bronze.*
- (source-app)   │                         └─ Firehose (silver) ── dms_stream_silver.*
+ (source-app)   │                         ├─ Firehose (silver) ── dms_stream_silver.*
+                │                         └─ streaming table ──── S3 Tables dms_stream_st.changes
                 └ DMS task 2 ── S3 Parquet (dms_batch_bronze.*) ── Glue MERGE ── dms_batch_silver.*
 ```
 
 ## Running it
 
 Prerequisites: main-terraform's bootstrap stack trusts this repo (its `cdc-iceberg-bench-`
-role prefix, the DMS roles and Lambda in the boundary), and source-app is **up**.
+role prefix, the DMS roles and Lambda in the boundary), main-terraform has the
+`s3tablescatalog` Glue catalog (Athena's view of S3 Tables), and source-app is **up**.
 
 1. **Actions → Deploy → up** (approve the `prod` environment). It applies the stack,
    creates the DMS user (`sql/db-setup.sql`), tests the DMS endpoints, starts both DMS
@@ -41,7 +47,15 @@ role prefix, the DMS roles and Lambda in the boundary), and source-app is **up**
    SELECT _op, count(*) FROM dms_stream_bronze.orders GROUP BY 1;
    SELECT "Op", count(*) FROM dms_batch_bronze.orders GROUP BY 1;
    SELECT count(*) FROM dms_batch_silver.orders FOR TIMESTAMP AS OF (current_timestamp - interval '10' minute);
+
+   -- dms_stream_st: one table for every source table; DMS's fields as Kinesis typed them
+   SELECT metadata."table-name", metadata.operation, count(*)
+   FROM "s3tablescatalog/cdc-iceberg-bench"."dms_stream_st"."changes"
+   GROUP BY 1, 2;
    ```
+   The streaming table commits at most every `streaming_table_freshness_seconds` (5
+   minutes by default). Records it rejects are listed under `streaming-table-errors/` in
+   the lake bucket.
    `make source-counts` prints the source's row counts to compare with.
 3. **Actions → Deploy → down** before bringing source-app down (its down refuses while
    `/cdc-iceberg-bench/prod/*` exists). It stops the schedule and both tasks, drops the
@@ -55,10 +69,13 @@ role prefix, the DMS roles and Lambda in the boundary), and source-app is **up**
 | `firehose_buffer_seconds` | 60 | dms_stream: time between Iceberg commits |
 | `dms_s3_batch_seconds` | 60 | dms_batch: time between DMS CDC files |
 | `batch_schedule` | every 4 hours (UTC) | dms_batch: when the merge job runs |
+| `streaming_table_enabled` | `true` | dms_stream_st on or off |
 
-Rough cost while up (us-east-1), on top of source-app: DMS ≈ $0.08/h, Kinesis ≈ $0.015/h,
-the Glue job ≈ $0.03 per run (every 4 hours: under $0.01/h), Firehose, Lambda, S3 and
-Athena a few cents per GB: about $0.10/h. Down: $0.
+Rough cost while up (us-east-1), on top of source-app: DMS ≈ $0.08/h, Kinesis on-demand
+≈ $0.04/h, the Glue job ≈ $0.03 per run (every 4 hours: under $0.01/h), Firehose, Lambda,
+the streaming table ($14/TB delivered), S3, S3 Tables and Athena a few cents per GB:
+about $0.13/h. The stream's KMS key is $1/month, prorated, and stays 7 days pending
+deletion after down. Down: $0.
 
 To merge without waiting for the schedule:
 

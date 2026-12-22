@@ -15,6 +15,10 @@ terraform {
       source  = "hashicorp/archive"
       version = ">= 2.7.0"
     }
+    awscc = {
+      source  = "hashicorp/awscc"
+      version = ">= 1.112.0"
+    }
   }
 
   backend "s3" {
@@ -36,4 +40,10 @@ provider "aws" {
       terraform = "true"
     }
   }
+}
+
+# Only for the Kinesis streaming table, which hashicorp/aws doesn't support yet.
+# awscc has no default tags: the resource sets its own.
+provider "awscc" {
+  region = var.aws_region
 }
