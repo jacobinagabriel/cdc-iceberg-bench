@@ -3,6 +3,7 @@
 #
 # - dms_stream: DMS → Kinesis → Firehose → Iceberg (bronze changelog + silver)
 # - dms_batch:  DMS → Parquet in S3 (bronze) → scheduled Glue MERGE → Iceberg (silver)
+# - option 3:   the dms_stream Kinesis stream → streaming table → S3 Tables (bronze)
 
 locals {
   name     = "cdc-iceberg-bench"
@@ -64,6 +65,7 @@ module "dms_stream" {
   dms_trust_policy_json    = module.dms.trust_policy_json
   transform_source         = "${local.repo}/src/cdc_bench/transform.py"
   buffer_seconds           = var.firehose_buffer_seconds
+  streaming_table_enabled  = var.streaming_table_enabled
   permissions_boundary_arn = module.shared.app_role_boundary_arn
 }
 
@@ -87,7 +89,7 @@ module "dms_batch" {
 # What's deployed, under the path source-app's down workflow checks: while anything is
 # here, source-app refuses to destroy the database these pipelines read from.
 resource "aws_ssm_parameter" "state" {
-  for_each = {
+  for_each = merge({
     "dms_stream/replication_task_arn" = module.dms_stream.replication_task_arn
     "dms_stream/kinesis_stream"       = module.dms_stream.kinesis_stream_name
     "dms_stream/firehose_streams"     = join(",", values(module.dms_stream.firehose_stream_names))
@@ -97,7 +99,9 @@ resource "aws_ssm_parameter" "state" {
     "dms_batch/glue_databases"        = join(",", values(module.dms_batch.databases))
     "lake/bucket"                     = module.lake.bucket
     "lake/athena_workgroup"           = module.lake.athena_workgroup
-  }
+    }, module.dms_stream.streaming_table == null ? {} : {
+    "dms_stream/streaming_table" = join(".", [for k in ["catalog", "namespace", "table"] : module.dms_stream.streaming_table[k]])
+  })
   #checkov:skip=CKV2_AWS_34:Resource names and ARNs, not secrets.
 
   name  = "/${local.name}/prod/${each.key}"

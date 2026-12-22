@@ -86,15 +86,45 @@ resource "aws_glue_catalog_table" "this" {
 
 # --- Kinesis and the DMS task ---------------------------------------------------------
 
+# A customer managed key: streaming tables (streaming_table.tf) refuse streams
+# encrypted with the AWS managed aws/kinesis key.
+data "aws_iam_policy_document" "kinesis_key" {
+  #checkov:skip=CKV_AWS_109:Key policy: the account root administers the key, the usual default.
+  #checkov:skip=CKV_AWS_111:Same as above; IAM policies decide who uses the key.
+  #checkov:skip=CKV_AWS_356:A key policy's resource is always the key itself ("*").
+  statement {
+    sid       = "AccountAdministersAndIamPoliciesGrant"
+    actions   = ["kms:*"]
+    resources = ["*"]
+
+    principals {
+      type        = "AWS"
+      identifiers = ["arn:aws:iam::${local.account_id}:root"]
+    }
+  }
+}
+
+resource "aws_kms_key" "kinesis" {
+  description             = "Encrypts the ${var.name} Kinesis stream"
+  enable_key_rotation     = true
+  deletion_window_in_days = 7
+  policy                  = data.aws_iam_policy_document.kinesis_key.json
+}
+
+resource "aws_kms_alias" "kinesis" {
+  name          = "alias/${var.name}-kinesis"
+  target_key_id = aws_kms_key.kinesis.key_id
+}
+
+# On-demand: streaming tables don't read provisioned streams.
 resource "aws_kinesis_stream" "this" {
   name             = var.name
-  shard_count      = var.kinesis_shards
   retention_period = 24
   encryption_type  = "KMS"
-  kms_key_id       = "alias/aws/kinesis"
+  kms_key_id       = aws_kms_key.kinesis.arn
 
   stream_mode_details {
-    stream_mode = "PROVISIONED"
+    stream_mode = "ON_DEMAND"
   }
 }
 
@@ -113,7 +143,7 @@ data "aws_iam_policy_document" "dms_kinesis" {
 
   statement {
     actions   = ["kms:GenerateDataKey"]
-    resources = ["*"]
+    resources = [aws_kms_key.kinesis.arn]
 
     condition {
       test     = "StringEquals"
@@ -145,6 +175,8 @@ resource "aws_dms_endpoint" "kinesis" {
     include_partition_value        = true
     partition_include_schema_table = true
     include_null_and_empty         = true
+    # Integers as JSON integers, not doubles: the streaming table's schema checks types.
+    use_large_integer_value = true
   }
 
   depends_on = [aws_iam_role_policy.dms_kinesis]
@@ -299,7 +331,7 @@ data "aws_iam_policy_document" "firehose" {
   statement {
     sid       = "DecryptKinesis"
     actions   = ["kms:Decrypt"]
-    resources = ["*"]
+    resources = [aws_kms_key.kinesis.arn]
 
     condition {
       test     = "StringEquals"

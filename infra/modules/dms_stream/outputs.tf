@@ -22,3 +22,14 @@ output "databases" {
   description = "Glue database per layer"
   value       = local.databases
 }
+
+output "streaming_table" {
+  description = "Option 3: the S3 Tables bronze table (Athena catalog, namespace, table), or null when disabled"
+  value = var.streaming_table_enabled ? {
+    catalog      = "s3tablescatalog/${aws_s3tables_table_bucket.this[0].name}"
+    namespace    = local.streaming_table.namespace
+    table        = local.streaming_table.table
+    channel_arn  = awscc_kinesis_channel.this[0].channel_arn
+    table_bucket = aws_s3tables_table_bucket.this[0].arn
+  } : null
+}

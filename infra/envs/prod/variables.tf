@@ -39,3 +39,9 @@ variable "batch_schedule" {
   type        = string
   default     = "cron(0 0/4 * * ? *)"
 }
+
+variable "streaming_table_enabled" {
+  description = "Option 3: also deliver the dms_stream Kinesis stream to an S3 Tables bronze table"
+  type        = bool
+  default     = true
+}
