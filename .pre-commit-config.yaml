@@ -14,3 +14,13 @@ repos:
       - id: ruff-check
         args: ["--fix"]
       - id: ruff-format
+  - repo: local
+    hooks:
+      # Re-render the README's architecture image when its script changes; the commit
+      # then stops so the new PNG can be staged. Needs Graphviz's `dot`.
+      - id: diagram
+        name: render architecture diagram
+        entry: uv run --group docs python docs/diagrams/architecture.py
+        language: system
+        files: ^docs/diagrams/
+        pass_filenames: false
