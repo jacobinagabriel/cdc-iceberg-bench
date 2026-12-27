@@ -59,6 +59,8 @@ shared decisions and the contract).
   doubles, and `id` is a string in every table (uuid in four, bigint in two).
 - Latency: at least 5 minutes (the shortest streaming table freshness), against
   Firehose's 60 seconds.
+- Partitioned by hour on `metadata.timestamp` (Kinesis requires an hourly partition on a
+  timestamp), so a message without a valid DMS timestamp goes to the dead-letter output.
 - The schema can't change: a new source column means recreating the delivery and its table.
 
 ## To check on the first deploy

@@ -54,7 +54,9 @@ locals {
       metadata = {
         type = "object"
         properties = {
-          "timestamp"          = { type = ["string", "null"] }
+          # The partition source: Kinesis requires an hourly partition on a
+          # timestamptz column, which makes it required. DMS writes ISO 8601 in UTC.
+          "timestamp"          = { type = "string", format = "date-time" }
           "record-type"        = { type = ["string", "null"] }
           "operation"          = { type = ["string", "null"] }
           "partition-key-type" = { type = ["string", "null"] }
@@ -247,6 +249,15 @@ resource "awscc_kinesis_channel" "this" {
       namespace        = local.streaming_table.namespace
       table_name       = local.streaming_table.table
       compression_type = "ZSTD"
+      # Required by Kinesis (CreateChannel fails with "PartitionSpec is required"),
+      # and only TIME_HOUR on a timestamptz column. DMS has no top-level timestamp, so
+      # the nested metadata.timestamp.
+      partition_spec = {
+        partition_fields = [{
+          source_name = "metadata.timestamp"
+          transform   = "TIME_HOUR"
+        }]
+      }
     }]
   }
 
