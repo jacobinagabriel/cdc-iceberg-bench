@@ -15,7 +15,7 @@ Each entry is short and answers three questions:
 - **Takeaway**: what to do (or avoid) next time.
 
 Tags say which area it touches: `source-app`, `main-terraform`, `cdc-iceberg-bench`,
-`DMS`, `Kinesis/Firehose`, `Glue`, `Iceberg`, `AWS IAM`, `Terraform`, `CI/CD`, `cost`,
+`DMS`, `Kinesis/Firehose`, `Glue`, `Iceberg`, `AWS IAM`, `Terraform`, `CI/CD`, `AWS docs`, `cost`,
 `workflow`. Newest entries go at the bottom; each is numbered so it can be referenced.
 
 ## Index
@@ -25,6 +25,8 @@ Tags say which area it touches: `source-app`, `main-terraform`, `cdc-iceberg-ben
 | 1 | 2026-12-21 | [Iceberg time travel is not change history](#1-iceberg-time-travel-is-not-change-history) | `Iceberg` `cdc-iceberg-bench` `Kinesis/Firehose` `Glue` |
 | 2 | 2026-12-26 | [Schema changes lose data without an error](#2-schema-changes-lose-data-without-an-error) | `DMS` `Kinesis/Firehose` `Glue` `Iceberg` `Terraform` |
 | 3 | 2026-12-26 | [Bronze doesn't need Iceberg](#3-bronze-doesnt-need-iceberg) | `Iceberg` `Kinesis/Firehose` `DMS` `cost` |
+| 4 | 2026-12-27 | [DMS can't feed a Kinesis streaming table](#4-dms-cant-feed-a-kinesis-streaming-table) | `Kinesis/Firehose` `Iceberg` `DMS` `AWS docs` `workflow` |
+| 5 | 2026-12-27 | [Pick the Kinesis partition key from the ordering you need](#5-pick-the-kinesis-partition-key-from-the-ordering-you-need) | `Kinesis/Firehose` `DMS` `Iceberg` |
 
 ## Entries
 
@@ -160,3 +162,67 @@ against the docs.
   Parquet. Silver still needs Firehose or a merge job, and small files can be handled with
   a 5–15 minute Firehose buffer or a daily compaction job. Next step: switch streaming
   bronze to this layout.
+
+### 4. DMS can't feed a Kinesis streaming table
+
+*2026-12-27 · `Kinesis/Firehose` · `Iceberg` · `DMS` · `AWS docs` · `workflow`*
+
+- **What happened:** `dms_stream_st` (PRs #5 and #7) was meant to drop the code from
+  streaming bronze: a second delivery on the `dms_stream` Kinesis stream
+  (`awscc_kinesis_channel`), validated by a JSON Schema in the Glue Schema Registry,
+  writing straight into one Iceberg table in S3 Tables, `dms_stream_st.changes`, with no
+  Firehose and no Lambda. It failed in two deploys, on requirements the docs don't state:
+  1. Run 52026174881, about 14 minutes in: "PartitionSpec is required". The API reference
+     marks `PartitionSpec` optional, but the service requires it. The only form allowed
+     is `TIME_HOUR` on a `timestamptz` column, and that column then becomes required in
+     every record.
+  2. Run 52029518711, about 5 minutes in, after partitioning on the nested
+     `metadata.timestamp` (#7): "The PartitionSpec.PartitionFields[0].SourceName
+     specified in ...GSRSchemaARN was not found in the schema definition". The partition
+     column must be top-level; nested paths aren't followed. Every AWS example uses a
+     top-level event-time column, so nothing hints at this.
+- **Why it mattered:** DMS can't meet that requirement:
+  - Every DMS Kinesis message has only three top-level objects: `data`, `before` and
+    `metadata`. Its timestamps live in `metadata.timestamp`, `metadata.commit-timestamp`
+    and source columns inside `data`.
+  - No DMS setting adds a top-level field. Endpoint settings add fields inside
+    `metadata`, and add-column transformation rules add them inside `data`.
+  - The delivery doesn't transform records: it validates each one against the schema and
+    appends it, with no mapping step and no Lambda hook (unlike Firehose's processor
+    Lambda).
+  - Declaring a top-level timestamp in the schema would let the delivery be created, but
+    every DMS record would lack it and go to the dead-letter output.
+
+  The only workaround is a relay (a Lambda or Flink app) that reads the DMS stream,
+  copies `metadata.timestamp` to a root field and writes to a second stream that feeds
+  the streaming table. That brings back the code and the extra hop the option was meant
+  to remove, so it's a redesign, not a fix. If AWS later allows nested partition columns
+  or makes the partition optional, the existing code needs a one-line change. Finding
+  all this out was slow: each failed attempt cost 5 to 14 minutes of a deploy through
+  Cloud Control.
+- **Takeaway:** Streaming tables fit producers that control their record format and put
+  an event time at the root; fixed-format CDC producers like DMS don't. The API reference
+  isn't the full contract: verify a new service's real requirements with a small spike
+  before wiring it into a full deploy.
+
+### 5. Pick the Kinesis partition key from the ordering you need
+
+*2026-12-27 · `Kinesis/Firehose` · `DMS` · `Iceberg`*
+
+- **What happened:** DMS keys Kinesis records by schema and table name, so each table
+  sits on one shard. Load across shards follows each table's change rate, and the six
+  keys can collide on the same shard. On-demand streams split shards but never a single
+  key, so a hot table is capped at one shard (1 MB/s or 1,000 records/s).
+- **Why it mattered:** Kinesis orders records only within a shard, so the key decides
+  what ordering each layer gets:
+  - Bronze is append-only and ordered by commit timestamp and transaction id, so it
+    doesn't care.
+  - Silver (upsert by `id`) needs order per row only. A primary-key partition key keeps
+    that, so silver stays correct.
+  - What a per-key partition loses is order across rows: a transaction's rows in
+    different tables may briefly be split. With Firehose committing every 60 s across
+    all shards in one commit, and shard skew of milliseconds, that window is at most
+    about one commit, and rare. It grows under throttling, retries or smaller buffers.
+- **Takeaway:** Choose the partition key from the ordering you actually need. A per-table
+  key gives stricter order but hot shards; a per-key partition gives even load and only
+  per-row order, which is enough for an upsert.
