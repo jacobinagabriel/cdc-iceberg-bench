@@ -16,6 +16,10 @@ dev = [
     "pytest",
     "ruff",
 ]
+# The architecture diagram (make diagram); also needs Graphviz's `dot`.
+docs = [
+    "diagrams==0.25.*",
+]
 
 [build-system]
 requires = ["hatchling"]

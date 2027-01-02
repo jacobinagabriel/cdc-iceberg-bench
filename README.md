@@ -25,12 +25,11 @@ delivered by Kinesis itself (a
 from the same stream as `dms_stream`, so both bronze layers get the same messages. Debezium and zero-ETL (to Redshift) come next; see
 [docs/PLAN.md](docs/PLAN.md).
 
-```
-RDS PostgreSQL ── DMS task 1 ── Kinesis ──┬─ Firehose (bronze) ── dms_stream_bronze.*
- (source-app)   │                         ├─ Firehose (silver) ── dms_stream_silver.*
-                │                         └─ streaming table ──── S3 Tables dms_stream_st.changes
-                └ DMS task 2 ── S3 Parquet (dms_batch_bronze.*) ── Glue MERGE ── dms_batch_silver.*
-```
+![Pipelines by layer: source, capture, bronze, silver, query](docs/images/architecture.png)
+
+The diagram is code: edit `docs/diagrams/architecture.py`, then `make diagram` or
+`uv run --group docs python docs/diagrams/architecture.py` (needs Graphviz). The
+pre-commit hook re-renders it when the script changes.
 
 ## Running it
 
